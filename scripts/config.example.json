@@ -1,0 +1,17 @@
+{
+  "_readme": "Copy to config.json and edit only what your machine needs. All fields are optional; the script auto-detects sane defaults on Windows/macOS/Linux.",
+
+  "npmRegistry": "https://registry.npmjs.org",
+  "proxy": "http://127.0.0.1:7897",
+  "noProxy": false,
+  "githubTokenFile": "${HOME}/.dsh/secrets/github.token",
+
+  "profileDir": "${DSH_HOME}/profiles/desktop",
+  "skillsRoot": "${DSH_HOME}/skills",
+  "backupRoot": "${DSH_HOME}/skills-manager/backups",
+
+  "pnpmMjs": "",
+  "dshExe": "",
+  "nodeBin": "",
+  "npmCli": ""
+}

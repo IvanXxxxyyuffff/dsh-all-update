@@ -1,0 +1,11 @@
+{
+  "_readme": [
+    "MCP / CLI tool update manifest. Empty by default so the updater is cross-platform out of the box.",
+    "Add entries for tools you actually installed. kind: npm | config | binary.",
+    "  npm    : local = path to installed package dir (contains package.json); pkg = npm package name; prefix = npm global prefix (optional)",
+    "  config : local = path to JSON config with a version string; repo = GitHub repo for release tag",
+    "  binary : local = path to executable; repo = GitHub repo; asset = release asset glob; binname = file inside extracted archive",
+    "Paths may use ${DSH_HOME}, ${HOME}, ${LOCALAPPDATA}, ${PROGRAMFILES} placeholders."
+  ],
+  "entries": []
+}
