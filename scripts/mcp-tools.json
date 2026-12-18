@@ -1,11 +1,29 @@
 {
   "_readme": [
-    "MCP / CLI tool update manifest. Empty by default so the updater is cross-platform out of the box.",
-    "Add entries for tools you actually installed. kind: npm | config | binary.",
+    "MCP / CLI tool update manifest. Populated for this machine with moli and rea-agents; edit per machine.",
+    "kind: npm | config | binary.",
     "  npm    : local = path to installed package dir (contains package.json); pkg = npm package name; prefix = npm global prefix (optional)",
     "  config : local = path to JSON config with a version string; repo = GitHub repo for release tag",
     "  binary : local = path to executable; repo = GitHub repo; asset = release asset glob; binname = file inside extracted archive",
     "Paths may use ${DSH_HOME}, ${HOME}, ${LOCALAPPDATA}, ${PROGRAMFILES} placeholders."
   ],
-  "entries": []
+  "entries": [
+    {
+      "name": "moli",
+      "kind": "binary",
+      "local": "${HOME}/.local/bin/moli",
+      "repo": "lexmount/moli",
+      "asset": "moli-aarch64-apple-darwin.tar.gz",
+      "binname": "moli",
+      "note": "Moli headless browser behind the moli MCP gateway; macOS arm64 release asset (change asset on other platforms)"
+    },
+    {
+      "name": "rea-agents",
+      "kind": "npm",
+      "local": "${HOME}/.local/lib/nodejs/node-v22.21.1-darwin-arm64/lib/node_modules/rea-agents",
+      "pkg": "rea-agents",
+      "prefix": "${HOME}/.local/lib/nodejs/node-v22.21.1-darwin-arm64",
+      "note": "REA MCP server (morluto/rea); npm global package under local Node 22 prefix"
+    }
+  ]
 }

@@ -300,6 +300,11 @@ function LocalSkillVer {
     return Get-FieldVer (Join-Path $Dir 'SKILL.md') ("(?m)^\s*$($Matches[1]):\s*['\""]?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)")
   }
   if ($From -eq 'commit' -or $From -eq 'DSH-INSTALL.md:commit') {
+    $revFile = Join-Path $HomeDir ".skill-store/.upstream-revs/$(Split-Path -Leaf $Dir)"
+    if (Test-Path $revFile) {
+      $rv = (Get-Content $revFile -Raw -ErrorAction SilentlyContinue).Trim()
+      if ($rv.Length -ge 7) { return $rv.Substring(0,7) }
+    }
     $pat = '(?i)(?:clone commit|克隆提交|commit)[：`\s]*([0-9a-f]{7})'
     $v = ''
     foreach ($fn in @('DSH-INSTALL.md','INSTALL-DSH.md','SKILL.md')) { $v = Get-FieldVer (Join-Path $Dir $fn) $pat; if ($v) { break } }
@@ -624,6 +629,7 @@ function Check-Skills {
 
     $repo = [string]$src.repo
     $from = if ($src.PSObject.Properties['version_from']) { [string]$src.version_from } else { 'commit' }
+    $pin = if ($src.PSObject.Properties['pin']) { ([string]$src.pin).Trim() } else { '' }
     $local = LocalSkillVer -Dir $d.FullName -From $from
     $keep = @(); if ($src.PSObject.Properties['keep']) { $keep = @($src.keep) }
 
@@ -680,11 +686,16 @@ function Check-Skills {
     }
 
     # github-commit / github-subtree
-    $latest=GhLatestCommit $repo
+    if ($pin) { $latest = $pin.Substring(0, [Math]::Min(7, $pin.Length)) } else { $latest = GhLatestCommit $repo }
     $st = if (-not $latest) {'query-failed'} elseif ($local -eq $latest) {'current'} else {'outdated'}
     $sub = if ($src.PSObject.Properties['subtree']) { [string]$src.subtree } else { $null }
-    Add-Row 'skill' $name $local $latest $st "commit $sub"
+    $pinNote = if ($pin) { ' (pinned)' } else { '' }
+    Add-Row 'skill' $name $local $latest $st "commit $sub$pinNote"
     if ($st -eq 'outdated' -and -not $Check -and -not $DryRun) {
+      if ($pin) {
+        Add-Row 'skill' "$name verify" $local $latest 'manual' "pinned $latest; install this exact commit with the bash updater or manually"
+        continue
+      }
       if ($src.auto -and -not $sub) {
         # auto-detected upstream: probe common layouts inside the repo, fall back to manual
         $stageProbe = Join-Path $script:TMP_ROOT "dshu-probe-$name-$(Get-Random)"; Reg-JunkDir $stageProbe

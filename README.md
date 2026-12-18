@@ -1,12 +1,12 @@
 # DSH Universal Updater
 
-One-command updater for DeepSeek Harness (DSH): plugins + marketplace, MCP/CLI tools, and installed skills. Works on **Windows, macOS and Linux** (PowerShell 7).
+One-command updater for DeepSeek Harness (DSH): plugins + marketplace, MCP/CLI tools, and installed skills. Works on **Windows, macOS and Linux** (PowerShell 7, plus a native bash port for macOS/Linux).
 
 > 中文说明与发现模型见 [SKILL.md](SKILL.md).
 
 ## Prerequisites (do this once on a new machine)
 
-You need **PowerShell 7+**, `git`, `node`/`npm` and `pnpm`. The script detects their paths automatically, but they must be installed.
+PowerShell 7 path: install **PowerShell 7+**, `git`, `node`/`npm` and `pnpm`. The script detects their paths automatically.
 
 macOS (Homebrew):
 ```bash
@@ -18,6 +18,8 @@ pwsh --version && git --version && node --version && npm --version && pnpm --ver
 ```
 
 Windows: install PowerShell 7 and Node.js, then `corepack enable` (or `npm i -g pnpm`).
+
+macOS/Linux without PowerShell (bash port): needs **bash 3.2+**, `git`, `node`/`npm`, `jq`, `curl`, `tar` (and `unzip` for zip release assets). DSH's bundled `pnpm.mjs` is auto-detected; no PowerShell needed.
 
 Optional — GitHub token, only needed for private repos / higher rate limits (public queries work without it):
 ```bash
@@ -45,9 +47,35 @@ pwsh -NoProfile -File scripts/dsh-all-update.ps1 -DryRun
 
 # 3) full update + re-read verification (never restarts DSH)
 pwsh -NoProfile -File scripts/dsh-all-update.ps1
+
+# macOS/Linux bash port (same scopes/checks, plus `discover`)
+./scripts/dsh-all-update.sh --check
+./scripts/dsh-all-update.sh --scope plugins,mcp,skill
+./scripts/dsh-all-update.sh --dry-run
 ```
 
 The script never restarts DSH. After binary/plugin/skill changes, restart DSH yourself whenever convenient.
+
+## New capabilities
+
+- **Bash port** (`scripts/dsh-all-update.sh`, macOS/Linux): full plugins/MCP/skills support, `pin` (fixed commit) for skill sources, binary release-asset updates, and the `discover` subcommand. Mac manifest paths use `${HOME}` placeholders; edit `scripts/mcp-tools.json` for another machine.
+- **Skill pinning**: add `"pin": "<commit>"` to a `github-commit`/`github-subtree` entry. Checks stay local and updates checkout that exact commit; remove `pin` to resume upstream tracking. `reverse-engineer-anything` is pinned to `326dadc`.
+
+## Discovery
+
+The bash port (`scripts/dsh-all-update.sh`) and the standalone Node helper (`scripts/dsh-discover.mjs`, Node 18+) can discover capability sources without changing anything:
+
+```bash
+# Skills without upstream mapping: exact-name lookup + content comparison
+./scripts/dsh-all-update.sh discover upstream --limit 25
+# Optional GitHub code-search fallback and high-confidence mapping write
+./scripts/dsh-all-update.sh discover upstream --deep --apply
+
+# New skills from skills.sh, and uninstalled plugins from the public catalog
+./scripts/dsh-all-update.sh discover skills --query react --limit 10
+./scripts/dsh-all-update.sh discover plugins --query memory --limit 10
+# Direct invocation works on any OS: node scripts/dsh-discover.mjs --help
+```
 
 ## Useful flags
 
@@ -65,14 +93,18 @@ pwsh -NoProfile -File scripts/dsh-all-update.ps1 -ProfileDir ~/.dsh/profiles/des
 SKILL.md                      Full usage + discovery model + hard rules
 scripts/
   dsh-all-update.ps1          The updater (PowerShell 7)
+  dsh-all-update.sh           macOS/Linux bash port (also runs discovery)
+  dsh-discover.mjs            Discovery helper (Node 18+, any OS)
   config.example.json         Copy to config.json for machine overrides
   skill-sources.json          Skill upstream overrides (only special strategies)
-  mcp-tools.json              MCP/CLI tool manifest (empty by default; add your tools)
+  mcp-tools.json              MCP/CLI tool manifest (this checkout has moli + rea-agents; edit per machine)
 ```
 
 ## Design notes
 
 - **Generic discovery**: plugins come from the profile's `package.json` (dependencies + optional + dev); skills from a directory scan + upstream metadata auto-detection; tools from `mcp-tools.json`. New items are discovered without editing the script. Non-standard skill layouts may need a `subtree` entry in `skill-sources.json`.
+- **Pinned skills**: add `"pin":"<commit>"` to a `github-commit`/`github-subtree` source entry to freeze it at a specific commit. Checks compare the local revision to the pin without querying the remote; remove `pin` to resume auto-updates.
+- **MCP manifest**: `mcp-tools.json` entries can be `npm` (update via npm global prefix), `binary` (check version and update from a GitHub release asset; bash updater implemented), or `config` (check only).
 - **Cross-platform**: OS is auto-detected; no Windows-only commands. `curl`/`curl.exe`, temp dir, proxy and tool paths are resolved per OS. Paths accept `${DSH_HOME}`, `${HOME}`, `${USERPROFILE}`, etc.
 - **Safe by default**: re-read verification after every update; failures keep this run's backups; token never printed or embedded in URLs; `config.json` is gitignored; no proxy is set unless you configure one.
 - **Compatibility doctor**: `scripts/dsh-compatibility-doctor.ps1` diagnoses/repairs the DSH plugin compatibility red tags that come from installed manifests and the 24h discovery cache. See `scripts/dsh-compatibility-doctor.README.md` for the data-source model before fixing any badge.

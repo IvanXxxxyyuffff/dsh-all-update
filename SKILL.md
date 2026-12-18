@@ -5,23 +5,25 @@ description: One-command updater for DSH plugins/marketplace, MCP/CLI tools and 
 
 # DSH Universal Updater
 
-A single PowerShell 7 script that brings every part of a DSH installation up to date:
+A PowerShell 7 script plus a macOS/Linux bash port that bring every part of a DSH installation up to date:
 
 - **Plugins + marketplace** — reads the active profile's `package.json` (dependencies/optional/dev), checks npm / GitHub releases, installs via pnpm.
 - **MCP / CLI tools** — manifest-driven (`mcp-tools.json`); npm / config / binary strategies.
 - **Skills** — dynamically scans the skills directory, resolves each skill's upstream from `skill-sources.json` or the skill's own metadata, and applies the right strategy (npm / GitHub release / GitHub subtree / commit / skip). Non-standard layouts need a `subtree` hint in `skill-sources.json`.
 - **Verify** — re-reads installed version/commit after every update; never claims success unless re-read matches.
 
-Runs on **Windows / macOS / Linux** with PowerShell 7. No Windows-only commands. No DSH restart.
+Runs on **Windows / macOS / Linux** (PowerShell 7) and **macOS / Linux** (bash port). No Windows-only commands. No DSH restart.
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `scripts/dsh-all-update.ps1` | The updater (PowerShell 7) |
+| `scripts/dsh-all-update.sh` | macOS/Linux bash port (also exposes `discover`) |
+| `scripts/dsh-discover.mjs` | Discovery helper: skill upstreams, new skills, new plugins |
 | `scripts/config.example.json` | Copy to `config.json` for machine-specific paths / proxy / token (gitignored) |
 | `scripts/skill-sources.json` | Skill upstream overrides (only needed for non-default strategies) |
-| `scripts/mcp-tools.json` | MCP/CLI tool manifest (empty by default; add the tools you installed) |
+| `scripts/mcp-tools.json` | MCP/CLI tool manifest (this checkout tracks `moli` binary + `rea-agents` npm; edit per machine) |
 | `scripts/dsh-compatibility-doctor.ps1` | Diagnose/repair/verify DSH plugin compatibility red tags (installed-manifest gate + discovery cache) |
 | `scripts/dsh-compatibility-doctor.README.md` | Red-tag data sources and doctor usage |
 
@@ -48,6 +50,37 @@ pwsh -NoProfile -File scripts/dsh-all-update.ps1 -ProfileDir ~/.dsh/profiles/des
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -KeepBackups
 ```
 
+macOS/Linux bash port (no PowerShell required):
+
+```bash
+./scripts/dsh-all-update.sh --check
+./scripts/dsh-all-update.sh --dry-run
+./scripts/dsh-all-update.sh                    # full update + verify
+./scripts/dsh-all-update.sh --scope plugins     # plugins | mcp | skill | all
+./scripts/dsh-all-update.sh --only immaculate   # substring match
+./scripts/dsh-all-update.sh --keep-backups
+```
+
+Discovery (bash port on macOS/Linux; any OS can call the Node helper directly):
+
+```bash
+# Probe local skills that have no upstream mapping (skills.sh exact-name lookup)
+./scripts/dsh-all-update.sh discover upstream [--limit 25] [--skill NAME]
+
+# Fallback to GitHub code search for copies/forks (authenticated, rate-limited)
+./scripts/dsh-all-update.sh discover upstream --deep --deep-limit 5
+
+# Write high-confidence mappings to scripts/config.json (backs up config first)
+./scripts/dsh-all-update.sh discover upstream --apply
+
+# Discover new installable skills / plugins from public registries
+./scripts/dsh-all-update.sh discover skills --query react --limit 10
+./scripts/dsh-all-update.sh discover plugins --query memory --category memory --limit 10 [--refresh]
+
+# Equivalent without the bash wrapper:
+node scripts/dsh-discover.mjs --help
+```
+
 ## Discovery model (the key design)
 
 1. **Plugins**: every dependency in the active profile's `package.json` (dependencies + optionalDependencies + devDependencies) is a candidate. Local `file:`/`link:`/`workspace:`/alias specs are skipped as custom. npm version or GitHub tarball tag is queried automatically.
@@ -56,9 +89,12 @@ pwsh -NoProfile -File scripts/dsh-all-update.ps1 -KeepBackups
    - otherwise, auto-detect a GitHub repo from `DSH-INSTALL.md`, `INSTALL-DSH.md`, or `SKILL.md` frontmatter (`source:`/`repo:`/`repository:`/`upstream:`/`commit:`);
    - auto-detected repos probe common subtrees (`skills/<name>`, `.claude/skills/<name>`) after clone; if none matches, the item is reported as `manual` — add a `subtree` entry to `skill-sources.json`.
    - no upstream metadata → skipped (built-in / local-only skill).
-3. **MCP/CLI tools**: driven by `mcp-tools.json` — intentionally empty by default so the updater works anywhere; add entries for the tools you actually installed (`kind`: `npm` / `config` / `binary`). An empty manifest prints a clear hint at runtime.
+3. **Discovery helper (`dsh-discover.mjs`)**: `upstream` probes skills without a mapping via the skills.sh search API (exact name match), resolves the GitHub subtree and compares SKILL.md content (5-gram + line Jaccard) before reporting high/medium/name-only confidence; `--deep` adds GitHub code search, `--apply` only writes high-confidence mappings with a resolved subtree. `skills` lists new skills from skills.sh, and `plugins` lists uninstalled plugins from the public `dsh-plugin-catalog` index (24h cache, filtered against installed deps/repos).
+4. **MCP/CLI tools**: driven by `mcp-tools.json` (`kind`: `npm` / `config` / `binary`; this checkout tracks `moli` binary and `rea-agents` npm). Edit entries for your machine. An empty manifest prints a clear hint at runtime.
 
 Strategies: `npm-skill`, `github-release`, `github-commit`, `github-subtree`, `skip` (localized/custom, never overwrite), `special` (self-managed).
+
+**Pinning a skill**: for `github-commit` / `github-subtree`, add a `pin` field (short or full commit SHA) to the source entry, e.g. `"pin":"326dadc"`. The updater uses the pinned commit as target without calling the remote for the latest HEAD and skips auto-chasing; an update (if local differs) checks out that exact commit. Remove `pin` to resume upstream tracking. `reverse-engineer-anything` is currently pinned to `326dadc`.
 
 ## Hard rules
 
@@ -71,11 +107,11 @@ Strategies: `npm-skill`, `github-release`, `github-commit`, `github-subtree`, `s
 
 ## Install on a new machine (e.g. Mac)
 
-1. Install PowerShell 7, git, node/npm, pnpm (`brew install --cask powershell && brew install git node && corepack enable`).
+1. Install git, node/npm and jq/curl (`brew install git node jq`). PowerShell 7 is optional: install `brew install --cask powershell` for the PS1 path; otherwise use the bash port.
 2. Clone this repo.
 3. `cp scripts/config.example.json scripts/config.json`; set `githubTokenFile` to your token path and `profileDir` / `skillsRoot` if DSH home differs (default `~/.dsh`).
 4. Optionally `mkdir -p ~/.dsh/secrets && printf '%s' 'TOKEN' > ~/.dsh/secrets/github.token && chmod 600 ~/.dsh/secrets/github.token`.
-5. Run `pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Check`; fix any `query-failed` paths.
+5. Run `pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Check` (or `./scripts/dsh-all-update.sh --check` without PowerShell); fix any `query-failed` paths.
 6. Optionally install as a DSH skill: symlink/copy this folder into `~/.dsh/skills/dsh-all-update`.
 
 ## Exit codes

@@ -1,4 +1,5 @@
 scripts/config.json
+scripts/config.json.bak-*
 .env
 .env.*
 *.token

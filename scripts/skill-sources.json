@@ -11,7 +11,11 @@
       "repo": "hugohe3/ppt-master",
       "version_from": "SKILL.md:version",
       "asset_pattern": "ppt-master-skill-v{version}.zip",
-      "keep": ["INSTALL-DSH.md", ".env", ".env.example"],
+      "keep": [
+        "INSTALL-DSH.md",
+        ".env",
+        ".env.example"
+      ],
       "note": "SKILL.md metadata.version is the version; release tag=vVERSION; zip name contains version."
     },
     "ui-ux-pro-max": {
@@ -19,7 +23,9 @@
       "repo": "nextlevelbuilder/ui-ux-pro-max-skill",
       "subtree": ".claude/skills/ui-ux-pro-max",
       "version_from": "commit",
-      "keep": ["DSH-INSTALL.md"],
+      "keep": [
+        "DSH-INSTALL.md"
+      ],
       "note": "Upstream skill.json version stalled; track commit."
     },
     "finesse-ui": {
@@ -27,7 +33,11 @@
       "repo": "mouse-lin/finesse-skill",
       "subtree": "skills/finesse-ui",
       "version_from": "commit",
-      "keep": ["DSH-INSTALL.md", "scripts", "reference"],
+      "keep": [
+        "DSH-INSTALL.md",
+        "scripts",
+        "reference"
+      ],
       "note": "Upstream uses commit tracking; local path patches in references/ and scripts/ are preserved via keep."
     },
     "unslop": {
@@ -35,7 +45,9 @@
       "repo": "heydamir/unslop",
       "subtree": "skills/unslop",
       "version_from": "commit",
-      "keep": ["DSH-INSTALL.md"]
+      "keep": [
+        "DSH-INSTALL.md"
+      ]
     },
     "modern-web-guidance": {
       "strategy": "skip",
@@ -45,7 +57,10 @@
       "strategy": "npm-skill",
       "pkg": "impeccable",
       "version_from": "SKILL.md:version",
-      "keep": ["scripts", "reference"],
+      "keep": [
+        "scripts",
+        "reference"
+      ],
       "note": "npm package impeccable; engine downloaded by launcher via scripts/VERSION, hence keep scripts/reference."
     },
     "dsh-all-update": {
@@ -55,6 +70,14 @@
     "dsh-plugin-update": {
       "strategy": "skip",
       "note": "Companion plugin updater skill; skip."
+    },
+    "reverse-engineer-anything": {
+      "strategy": "github-subtree",
+      "repo": "morluto/rea",
+      "subtree": ".agents/skills/reverse-engineer-anything",
+      "version_from": "commit",
+      "pin": "326dadc",
+      "note": "pinned to verified commit 326dadc; remove pin to resume auto-update"
     }
   }
 }
