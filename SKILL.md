@@ -22,6 +22,8 @@ Runs on **Windows / macOS / Linux** with PowerShell 7. No Windows-only commands.
 | `scripts/config.example.json` | Copy to `config.json` for machine-specific paths / proxy / token (gitignored) |
 | `scripts/skill-sources.json` | Skill upstream overrides (only needed for non-default strategies) |
 | `scripts/mcp-tools.json` | MCP/CLI tool manifest (empty by default; add the tools you installed) |
+| `scripts/dsh-compatibility-doctor.ps1` | Diagnose/repair/verify DSH plugin compatibility red tags (installed-manifest gate + discovery cache) |
+| `scripts/dsh-compatibility-doctor.README.md` | Red-tag data sources and doctor usage |
 
 ## Usage
 
