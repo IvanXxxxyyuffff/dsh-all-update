@@ -1,8 +1,8 @@
 {
-  "_readme": "Copy to config.json and edit only what your machine needs. All fields are optional; the script auto-detects sane defaults on Windows/macOS/Linux.",
+  "_readme": "Copy to config.json and edit only what your machine needs. All fields are optional; the script auto-detects sane defaults on Windows/macOS/Linux. Never commit config.json (it is gitignored).",
 
   "npmRegistry": "https://registry.npmjs.org",
-  "proxy": "http://127.0.0.1:7897",
+  "proxy": "",
   "noProxy": false,
   "githubTokenFile": "${HOME}/.dsh/secrets/github.token",
 
@@ -10,7 +10,9 @@
   "skillsRoot": "${DSH_HOME}/skills",
   "backupRoot": "${DSH_HOME}/skills-manager/backups",
 
+  "_tool_hint": "Leave tool paths empty for auto-detect. dshExe is ONLY a real DSH/Electron executable (RunAsNode), never a pnpm shim.",
   "pnpmMjs": "",
+  "pnpmCommand": "",
   "dshExe": "",
   "nodeBin": "",
   "npmCli": ""

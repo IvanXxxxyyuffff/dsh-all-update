@@ -59,8 +59,19 @@ $ErrorActionPreference = 'Continue'
 
 # ---------- platform + config ----------
 $IsWindowsOS = $env:OS -eq 'Windows_NT' -or $IsWindows
-$HomeDir = $env:USERPROFILE
-if (-not $HomeDir) { $HomeDir = [Environment]::GetFolderPath('UserProfile') }
+$HomeDir = if ($env:HOME) { $env:HOME } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile) }
+if (-not $HomeDir) { throw 'Cannot resolve home directory (set $env:HOME)' }
+
+function Get-DshuTempRoot {
+  $p = [IO.Path]::GetTempPath()
+  if (-not $p -and $env:TMPDIR) { $p = $env:TMPDIR }
+  if (-not $p) {
+    $p = Join-Path $HomeDir '.cache/dsh-all-update/tmp'
+    New-Item -ItemType Directory -Force -Path $p | Out-Null
+  }
+  return $p.TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
+}
+$script:TMP_ROOT = Get-DshuTempRoot
 
 function Join-DshHome { param([string[]]$Parts) $p=$HomeDir; foreach($x in $Parts){ $p=Join-Path $p $x }; return $p }
 
@@ -115,7 +126,7 @@ function Get-ConfigBool {
 # ---------- constants / overrides ----------
 $NPM_REGISTRY = Get-ConfigVal 'npmRegistry' 'https://registry.npmjs.org'
 $UA           = 'dsh-all-update/3.0'
-$PROXY        = Get-ConfigVal 'proxy' 'http://127.0.0.1:7897'
+$PROXY        = Get-ConfigVal 'proxy' ''
 $script:GH_TOKEN = ''
 if ($env:GH_TOKEN) { $script:GH_TOKEN = $env:GH_TOKEN }
 else {
@@ -130,20 +141,33 @@ $SOURCES_JSON = if ($SourcesFile) { $SourcesFile } else { Join-Path $PSScriptRoo
 $TOOLS_JSON   = if ($ToolsFile) { $ToolsFile } else { Join-Path $PSScriptRoot 'mcp-tools.json' }
 $BACKUP_ROOT  = Get-ConfigVal 'backupRoot' (Join-Path $script:DshHome (Join-Path 'skills-manager' 'backups'))
 
-# pnpm / node: explicit config > env > common locations > PATH
+# pnpm.mjs: explicit config > env > per-OS install locations > PATH
 $PNPM_MJS = Get-ConfigVal 'pnpmMjs' $env:PNPM_MJS
 if (-not $PNPM_MJS) {
-  foreach ($c in @(
-      (Join-Path $env:LOCALAPPDATA 'Programs\dsh\resources\runtime\primary-runtime\dependencies\pnpm\bin\pnpm.mjs'),
-      (Join-Path $env:ProgramFiles 'DSH\resources\runtime\primary-runtime\dependencies\pnpm\bin\pnpm.mjs'),
-      '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs')) {
+  $candidates = @()
+  if ($IsWindowsOS) {
+    if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA 'Programs/dsh/resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
+    if ($env:ProgramFiles) { $candidates += (Join-Path $env:ProgramFiles 'DSH/resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
+  } else {
+    if ($env:DSH_HOME) { $candidates += (Join-Path $env:DSH_HOME 'resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
+    if ($env:DSH_INSTALL_DIR) { $candidates += (Join-Path $env:DSH_INSTALL_DIR 'resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
+    $candidates += @('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs',
+                     '/opt/homebrew/lib/node_modules/pnpm/bin/pnpm.cjs')
+  }
+  foreach ($c in $candidates) {
     if ($c -and (Test-Path $c)) { $PNPM_MJS = $c; break }
   }
 }
+# dshExe is ONLY an Electron/DSH executable for RunAsNode; never auto-detect pnpm here.
 $DSH_EXE = Get-ConfigVal 'dshExe' $env:DSH_EXE
-if (-not $DSH_EXE) {
-  foreach ($c in @('pnpm','/opt/homebrew/bin/pnpm','/usr/local/bin/pnpm')) {
-    try { if (Get-Command $c -ErrorAction SilentlyContinue) { $DSH_EXE=$c; break } } catch {}
+$PNPM_CMD = Get-ConfigVal 'pnpmCommand' $env:PNPM_CMD
+if (-not $PNPM_CMD) {
+  $cmd = Get-Command pnpm -CommandType Application,ExternalScript -ErrorAction SilentlyContinue
+  if ($cmd) { $PNPM_CMD = $cmd.Source }
+  if (-not $PNPM_CMD) {
+    foreach ($c in @('/opt/homebrew/bin/pnpm','/usr/local/bin/pnpm')) {
+      if (Test-Path -LiteralPath $c -PathType Leaf) { $PNPM_CMD = $c; break }
+    }
   }
 }
 $NODE_BIN = Get-ConfigVal 'nodeBin' ''
@@ -156,20 +180,20 @@ if (-not $NPM_CLI) {
     $cmd = Get-Command npm -ErrorAction SilentlyContinue
     if ($cmd) {
       $NPM_CLI = $cmd.Source
-      if ($NPM_CLI -match 'npm\.cmd$') {
-        $candidate = Join-Path (Split-Path $NPM_CLI -Parent) 'node_modules\npm\bin\npm-cli.js'
+      if ($IsWindowsOS -and $NPM_CLI -match 'npm\.cmd$') {
+        $candidate = Join-Path (Split-Path $NPM_CLI -Parent) 'node_modules/npm/bin/npm-cli.js'
         if (Test-Path $candidate) { $NPM_CLI = $candidate }
       }
     }
   } catch {}
 }
 
-# ---------- proxy ----------
-if (-not $NoProxy -and -not (Get-ConfigBool 'noProxy' $false)) {
-  $env:HTTPS_PROXY = $PROXY; $env:HTTP_PROXY = $PROXY
-} else {
+# ---------- proxy (only override when explicitly configured; never hijack system env) ----------
+if ($NoProxy -or (Get-ConfigBool 'noProxy' $false)) {
   Remove-Item Env:HTTPS_PROXY -ErrorAction SilentlyContinue
   Remove-Item Env:HTTP_PROXY  -ErrorAction SilentlyContinue
+} elseif ($PROXY) {
+  $env:HTTPS_PROXY = $PROXY; $env:HTTP_PROXY = $PROXY
 }
 
 $script:RESULTS = New-Object System.Collections.Generic.List[object]
@@ -178,11 +202,18 @@ $script:JUNK_FILES = New-Object System.Collections.Generic.List[string]
 
 function Reg-JunkDir  { param([string]$Path) if ($Path -and -not $script:JUNK_DIRS.Contains($Path))  { $script:JUNK_DIRS.Add($Path) } }
 function Reg-JunkFile { param([string]$Path) if ($Path -and -not $script:JUNK_FILES.Contains($Path)) { $script:JUNK_FILES.Add($Path) } }
+function Reg-BackupDir { param([string]$Path) if ($Path -and -not $script:BACKUP_DIRS.Contains($Path)) { $script:BACKUP_DIRS.Add($Path) } }
 function Clear-RunJunk {
+  param([switch]$IncludeBackups)
   if ($KeepBackups) { Write-Host "`n  (keeping backups/temp files: -KeepBackups)" -ForegroundColor DarkGray; return }
   $dc=0; $fc=0
   foreach ($d in $script:JUNK_DIRS) {
     if (Test-Path -LiteralPath $d) { try { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction Stop; $dc++ } catch { Write-Host "  cleanup failed: $d ($($_.Exception.Message))" -ForegroundColor DarkYellow } }
+  }
+  if ($IncludeBackups) {
+    foreach ($d in $script:BACKUP_DIRS) {
+      if (Test-Path -LiteralPath $d) { try { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction Stop; $dc++ } catch { Write-Host "  cleanup failed: $d ($($_.Exception.Message))" -ForegroundColor DarkYellow } }
+    }
   }
   foreach ($f in $script:JUNK_FILES) {
     if (Test-Path -LiteralPath $f) { try { Remove-Item -LiteralPath $f -Force -ErrorAction Stop; $fc++ } catch { Write-Host "  cleanup failed: $f ($($_.Exception.Message))" -ForegroundColor DarkYellow } }
@@ -204,12 +235,23 @@ function Print-Table { $script:RESULTS | Format-Table -AutoSize | Out-String | W
 
 function Invoke-CurlJson {
   param([string]$Url,[switch]$Auth)
-  $args = @('-s','--ssl-no-revoke','--max-time','25','-H',"User-Agent: $UA")
-  if ($Auth -and $script:GH_TOKEN) { $args += @('-H',"Authorization: Bearer $script:GH_TOKEN") }
-  $args += $Url
-  $out = & curl.exe @args 2>$null
+  $curlArgs = @('-sS','--max-time','25','-H',"User-Agent: $UA")
+  if ($IsWindowsOS) { $curlArgs += '--ssl-no-revoke' }
+  if ($Auth -and $script:GH_TOKEN) { $curlArgs += @('-H',"Authorization: Bearer $script:GH_TOKEN") }
+  $curlArgs += $Url
+  $curlBin = if ($IsWindowsOS) { 'curl.exe' } else { 'curl' }
+  try { $out = & $curlBin @curlArgs 2>$null } catch { return $null }
   if ($LASTEXITCODE -ne 0 -or -not $out) { return $null }
   try { return ($out -join "`n" | ConvertFrom-Json) } catch { return $null }
+}
+function Invoke-CurlDownload {
+  param([string]$Url,[string]$Out,[int]$TimeoutSec=120,[switch]$Follow)
+  $curlArgs = @('-sS','--max-time',"$TimeoutSec")
+  if ($Follow) { $curlArgs += '-L' }
+  if ($IsWindowsOS) { $curlArgs += '--ssl-no-revoke' }
+  $curlArgs += @('-H',"User-Agent: $UA",'-o',$Out,$Url)
+  $curlBin = if ($IsWindowsOS) { 'curl.exe' } else { 'curl' }
+  try { & $curlBin @curlArgs 2>$null | Out-Null; return ($LASTEXITCODE -eq 0) } catch { return $false }
 }
 function NpmLatest {
   param([string]$Pkg)
@@ -254,20 +296,28 @@ function Get-FieldVer {
 function LocalSkillVer {
   param([string]$Dir,[string]$From)
   if ($From -match '^SKILL\.md:(.+)$') {
-    return Get-FieldVer (Join-Path $Dir 'SKILL.md') ("(?m)^\s*$($Matches[1]):\s*['\""]?([\d.]+)")
+    return Get-FieldVer (Join-Path $Dir 'SKILL.md') ("(?m)^\s*$($Matches[1]):\s*['\""]?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)")
   }
   if ($From -eq 'commit' -or $From -eq 'DSH-INSTALL.md:commit') {
-    $v = Get-FieldVer (Join-Path $Dir 'DSH-INSTALL.md') '克隆提交[：`]*([0-9a-f]{7})'
-    if (-not $v) { $v = Get-FieldVer (Join-Path $Dir 'DSH-INSTALL.md') '克隆提交[：`\s]*([0-9a-f]{7})' }
-    if (-not $v) { $v = Get-FieldVer (Join-Path $Dir 'INSTALL-DSH.md') '克隆提交[：`\s]*([0-9a-f]{7})' }
+    $pat = '(?i)(?:clone commit|克隆提交|commit)[：`\s]*([0-9a-f]{7})'
+    $v = ''
+    foreach ($fn in @('DSH-INSTALL.md','INSTALL-DSH.md','SKILL.md')) { $v = Get-FieldVer (Join-Path $Dir $fn) $pat; if ($v) { break } }
     return $v
   }
   return ''
 }
 
+function Test-CommandOrPath {
+  param([string]$Command)
+  if (-not $Command) { return $false }
+  if ($Command -match '[/\\]') { return (Test-Path -LiteralPath $Command -PathType Leaf) }
+  return [bool](Get-Command $Command -CommandType Application,ExternalScript -ErrorAction SilentlyContinue)
+}
 function PnpmAdd {
   param([string[]]$Specs,[string]$WorkDir)
-  if ($DSH_EXE -and (Test-Path $DSH_EXE) -and $PNPM_MJS -and (Test-Path $PNPM_MJS)) {
+  # Only a real DSH/Electron exe may use --expose-internals. Never treat a pnpm shim as Electron.
+  if ($DSH_EXE -and (Test-CommandOrPath $DSH_EXE) -and $PNPM_MJS -and (Test-Path -LiteralPath $PNPM_MJS)) {
+    $oldElectron = $env:ELECTRON_RUN_AS_NODE
     $env:ELECTRON_RUN_AS_NODE = '1'
     Push-Location $WorkDir
     try {
@@ -275,26 +325,27 @@ function PnpmAdd {
       & $DSH_EXE @pnpmArgs 2>&1 | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
       return ($LASTEXITCODE -eq 0)
     } finally {
-      Pop-Location; Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+      Pop-Location
+      if ($null -eq $oldElectron) { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+      else { $env:ELECTRON_RUN_AS_NODE = $oldElectron }
     }
   }
   if ($PNPM_MJS) {
+    $node = if ($NODE_BIN -and (Test-CommandOrPath $NODE_BIN)) { $NODE_BIN } else { 'node' }
     Push-Location $WorkDir
     try {
-      $node = if ($NODE_BIN) { $NODE_BIN } else { 'node' }
       & $node $PNPM_MJS add @Specs --registry $NPM_REGISTRY 2>&1 | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
       return ($LASTEXITCODE -eq 0)
     } finally { Pop-Location }
   }
-  $cmd = Get-Command pnpm -ErrorAction SilentlyContinue
-  if ($cmd) {
+  if ($PNPM_CMD -and (Test-CommandOrPath $PNPM_CMD)) {
     Push-Location $WorkDir
     try {
-      & pnpm add @Specs --registry $NPM_REGISTRY 2>&1 | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
+      & $PNPM_CMD add @Specs --registry $NPM_REGISTRY 2>&1 | ForEach-Object { Write-Host ("    " + $_) -ForegroundColor DarkGray }
       return ($LASTEXITCODE -eq 0)
     } finally { Pop-Location }
   }
-  Write-Host '  pnpm not found (config pnpmMjs / dshExe / PATH)' -ForegroundColor Red
+  Write-Host '  pnpm not found (config pnpmMjs / pnpmCommand / dshExe / PATH)' -ForegroundColor Red
   return $false
 }
 
@@ -321,6 +372,24 @@ function Get-SourcesConfig {
   }
   return @{}
 }
+function Resolve-SkillSubtree {
+  param([string]$Stage,[string]$Name)
+  foreach ($candidate in @("skills/$Name",".claude/skills/$Name","$Name",'')) {
+    $p = if ($candidate) { Join-Path $Stage $candidate } else { $Stage }
+    if (Test-Path (Join-Path $p 'SKILL.md')) { return $candidate }
+  }
+  return $null
+}
+function Git-CloneWithToken {
+  param([string]$Repo,[string]$Stage)
+  if ($script:GH_TOKEN) {
+    $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$($script:GH_TOKEN)"))
+    & git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" clone --depth 1 "https://github.com/$Repo.git" $Stage 2>&1 | Out-Null
+  } else {
+    & git clone --depth 1 "https://github.com/$Repo.git" $Stage 2>&1 | Out-Null
+  }
+  return ($LASTEXITCODE -eq 0)
+}
 function Detect-SkillSource {
   param([string]$Dir,[string]$Name)
   $repo = ''
@@ -341,6 +410,14 @@ function Detect-SkillSource {
       $m = [regex]::Match($txt,'(?im)^(?:source|repository|homepage|upstream|repo)\s*:\s*["'']?(?:https?://github\.com/)?([\w.-]+/[\w.-]+)')
       if ($m.Success) { $repo = $m.Groups[1].Value }
     }
+    if (-not $repo) {
+      foreach ($fn in 'DSH-INSTALL.md','INSTALL-DSH.md','SKILL.md') {
+        $f = Join-Path $Dir $fn
+        if (-not (Test-Path $f)) { continue }
+        $m = [regex]::Match((Get-Content $f -Raw -Encoding UTF8),'(?im)(?:clone commit|克隆提交|commit)\s*[:：]?\s*`?(?:https?://github\.com/)?([\w.-]+/[\w.-]+)')
+        if ($m.Success) { $repo = $m.Groups[1].Value; break }
+      }
+    }
   }
   if (-not $repo) { return $null }
   return @{ repo=$repo; subtreeGuess="skills/$Name"; auto=$true }
@@ -353,12 +430,19 @@ function Check-Plugins {
   Write-Host "`n=== A. Plugins / marketplace (profile: $ProfileDir) ===" -ForegroundColor Cyan
   $pj = Join-Path $ProfileDir 'package.json'
   if (-not (Test-Path $pj)) { Add-Row 'plugin' 'profile' '-' '-' 'error' 'package.json not found'; return }
-  $deps = (Get-Content $pj -Raw -Encoding UTF8 | ConvertFrom-Json).dependencies
-  if (-not $deps) { Add-Row 'plugin' 'profile' '-' '-' 'error' 'no dependencies'; return }
-  foreach ($p in $deps.PSObject.Properties) {
-    $name = $p.Name
+  $pkgJson = Get-Content $pj -Raw -Encoding UTF8 | ConvertFrom-Json
+  $deps = @{}
+  foreach ($section in @('dependencies','optionalDependencies','devDependencies')) {
+    if ($pkgJson.PSObject.Properties[$section] -and $pkgJson.$section) {
+      foreach ($dp in $pkgJson.$section.PSObject.Properties) { $deps[$dp.Name] = [string]$dp.Value }
+    }
+  }
+  if ($deps.Count -eq 0) { Add-Row 'plugin' 'profile' '-' '-' 'error' 'no dependencies'; return }
+  foreach ($key in ($deps.Keys | Sort-Object)) {
+    $name = $key
     if ($Only -and $name -notlike "*$Only*") { continue }
-    $localSpec = [string]$p.Value
+    $localSpec = $deps[$key]
+    if ($localSpec -match '^(file:|link:|workspace:|npm:|git\+|git@)') { Add-Row 'plugin' $name $localSpec '-' 'skipped' 'local/alias spec'; continue }
     $isTarball = $localSpec -match '^https?://'
     if ($isTarball) {
       $repo = ''
@@ -384,7 +468,11 @@ function Check-Plugins {
       Add-Row 'plugin' $name $localVer $latest $st
       if ($st -eq 'outdated' -and -not $Check -and -not $DryRun) {
         $ok = PnpmAdd -Specs @("$name@$latest") -WorkDir $ProfileDir
-        $now = (Get-Content $pj -Raw -Encoding UTF8 | ConvertFrom-Json).dependencies.$name
+        $pjNow = Get-Content $pj -Raw -Encoding UTF8 | ConvertFrom-Json
+        $now = ''
+        foreach ($section in @('dependencies','optionalDependencies','devDependencies')) {
+          if ($pjNow.PSObject.Properties[$section] -and $pjNow.$section.PSObject.Properties[$name]) { $now = [string]$pjNow.$section.$name; break }
+        }
         $now = $now -replace '^[\^~>=< ]+',''
         if ($ok -and $now -eq $latest) { Add-Row 'plugin' "$name verify" $now $latest 'updated' 'pnpm + reread' }
         else { Add-Row 'plugin' "$name verify" $now $latest 'failed' "pnpm ok=$ok, reread=$now" }
@@ -400,6 +488,10 @@ function Check-Mcp {
   Write-Host "`n=== B. MCP / CLI tools ===" -ForegroundColor Cyan
   if (-not (Test-Path $TOOLS_JSON)) { Add-Row 'mcp' 'manifest' '-' '-' 'skipped' 'mcp-tools.json not found'; return }
   try { $manifest = Get-Content $TOOLS_JSON -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Add-Row 'mcp' 'manifest' '-' '-' 'error' 'bad json'; return }
+  if (-not $manifest.entries -or @($manifest.entries).Count -eq 0) {
+    Add-Row 'mcp' 'manifest' '0' '-' 'skipped' 'no entries; add installed MCP/CLI tools to mcp-tools.json (kind: npm/config/binary)'
+    return
+  }
   foreach ($t in $manifest.entries) {
     $name = [string]$t.name
     if ($Only -and $name -notlike "*$Only*") { continue }
@@ -435,17 +527,19 @@ function Check-Mcp {
         if ($rel -and $rel.assets) { foreach ($a in $rel.assets) { if ($a.name -like ([string]$t.asset)) { $dl = $a.browser_download_url; break } } }
         $done=$false
         if ($dl) {
-          $zip = Join-Path $env:TEMP "dshu-$name-$latest.zip"; Reg-JunkFile $zip
-          & curl.exe -sL --ssl-no-revoke -H "User-Agent: $UA" -o $zip $dl 2>$null
-          $ext = Join-Path $env:TEMP "dshu-$name-ext-$latest"; Reg-JunkDir $ext
+          $zip = Join-Path $script:TMP_ROOT "dshu-$name-$latest.zip"; Reg-JunkFile $zip
+          $dlOk = Invoke-CurlDownload -Url $dl -Out $zip -Follow
+          $ext = Join-Path $script:TMP_ROOT "dshu-$name-ext-$latest"; Reg-JunkDir $ext
           if (Test-Path $ext) { Remove-Item $ext -Recurse -Force -ErrorAction SilentlyContinue }
-          if (Test-Path $zip) {
-            Expand-Archive -LiteralPath $zip -DestinationPath $ext -Force
+          if ($dlOk -and (Test-Path $zip)) {
+            New-Item -ItemType Directory -Force -Path $ext | Out-Null
+            if ([string]$t.asset -match '\.tgz$|\.tar\.gz$') { & tar -xzf $zip -C $ext 2>$null }
+            else { Expand-Archive -LiteralPath $zip -DestinationPath $ext -Force }
             $bin = Get-ChildItem -LiteralPath $ext -Recurse -File -Filter ([string]$t.binname) | Select-Object -First 1
             if ($bin) {
               for ($i=0; $i -lt 3; $i++) { try { Copy-Item -LiteralPath $bin.FullName -Destination $localPath -Force -ErrorAction Stop; $done=$true; break } catch { Start-Sleep -Milliseconds 800 } }
               if (-not $done) {
-                $newDest = $localPath -replace '(\.exe)?$','-new$1'
+                $newDest = if ($IsWindowsOS -and $localPath -match '\.exe$') { $localPath -replace '\.exe$','-new.exe' } else { "$localPath-new" }
                 Copy-Item -LiteralPath $bin.FullName -Destination $newDest -Force
                 Add-Row 'mcp' "$name verify" '-' $latest 'manual' "new binary at $newDest"
                 $done=$true
@@ -474,12 +568,12 @@ function Backup-Skill {
   $dest = Join-Path $bakRoot $Name
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
   Copy-Item -Path (Join-Path $Dir '*') -Destination $dest -Recurse -Force -ErrorAction SilentlyContinue
-  Reg-JunkDir $bakRoot
+  Reg-BackupDir $bakRoot
   return $dest
 }
 function Copy-SkillContent {
   param([string]$Src,[string]$Dst,[string[]]$Keep)
-  $keepTmp = Join-Path $env:TEMP "dshu-keep-$(Get-Random)"; Reg-JunkDir $keepTmp
+  $keepTmp = Join-Path $script:TMP_ROOT "dshu-keep-$(Get-Random)"; Reg-JunkDir $keepTmp
   New-Item -ItemType Directory -Force -Path $keepTmp | Out-Null
   foreach ($k in $Keep) { $kp=Join-Path $Dst $k; if(Test-Path $kp){ Copy-Item $kp $keepTmp -Recurse -Force } }
   Get-ChildItem -LiteralPath $Dst -Force | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
@@ -489,11 +583,9 @@ function Copy-SkillContent {
 }
 function Update-SubtreeSkill {
   param([string]$Dir,[string]$Name,[string]$Repo,[string]$Subtree,[string[]]$Keep)
-  $stage = Join-Path $env:TEMP "dshu-$Name-$(Get-Random)"; Reg-JunkDir $stage
+  $stage = Join-Path $script:TMP_ROOT "dshu-$Name-$(Get-Random)"; Reg-JunkDir $stage
   try {
-    $cloneUrl = if ($script:GH_TOKEN) { "https://x-access-token:$script:GH_TOKEN@github.com/$Repo.git" } else { "https://github.com/$Repo.git" }
-    & git clone --depth 1 $cloneUrl $stage 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { return @{ ok=$false; err='git clone failed' } }
+    if (-not (Git-CloneWithToken -Repo $Repo -Stage $stage)) { return @{ ok=$false; err='git clone failed' } }
     $src = if ($Subtree) { Join-Path $stage $Subtree } else { $stage }
     if (-not (Test-Path $src)) { return @{ ok=$false; err="subtree missing: $Subtree" } }
     $bak = Backup-Skill -Dir $Dir -Name $Name
@@ -542,11 +634,11 @@ function Check-Skills {
         $meta=Invoke-CurlJson -Url "$NPM_REGISTRY/$([uri]::EscapeDataString($pkg).Replace('%40','@').Replace('%2F','/'))/latest"
         $tarball=if($meta -and $meta.dist){[string]$meta.dist.tarball}else{''}
         if ($tarball) {
-          $stage=Join-Path $env:TEMP "dshu-npm-$name-$(Get-Random)"; Reg-JunkDir $stage
-          $zip=Join-Path $env:TEMP "dshu-$name-$(Get-Random).tgz"; Reg-JunkFile $zip
-          & curl.exe -s --ssl-no-revoke -L $tarball -o $zip 2>$null
+          $stage=Join-Path $script:TMP_ROOT "dshu-npm-$name-$(Get-Random)"; Reg-JunkDir $stage
+          $zip=Join-Path $script:TMP_ROOT "dshu-$name-$(Get-Random).tgz"; Reg-JunkFile $zip
+          $dlOk = Invoke-CurlDownload -Url $tarball -Out $zip -Follow
           New-Item -ItemType Directory -Force -Path $stage|Out-Null
-          & tar -xzf $zip -C $stage 2>$null
+          if ($dlOk) { & tar -xzf $zip -C $stage 2>$null }
           $root=Join-Path $stage 'package'; if(-not (Test-Path (Join-Path $root 'SKILL.md'))){$root=$stage}
           $bak=Backup-Skill -Dir $d.FullName -Name $name
           Copy-SkillContent -Src $root -Dst $d.FullName -Keep $keep
@@ -567,10 +659,10 @@ function Check-Skills {
         $pattern = if ($src.PSObject.Properties['asset_pattern']) { [string]$src.asset_pattern -replace '\{version\}',$latest } else { "*$latest*.zip" }
         $asset = GhReleaseAsset -Repo $repo -Pattern $pattern
         if ($asset) {
-          $zip=Join-Path $env:TEMP "dshu-$name-$(Get-Random).zip"; Reg-JunkFile $zip
-          & curl.exe -sL --ssl-no-revoke --max-time 120 -H "User-Agent: $UA" -o $zip $asset.url 2>$null
-          if ((Test-Path $zip) -and (Get-Item $zip).Length -gt 1000) {
-            $ext=Join-Path $env:TEMP "dshu-$name-ext-$(Get-Random)"; Reg-JunkDir $ext
+          $zip=Join-Path $script:TMP_ROOT "dshu-$name-$(Get-Random).zip"; Reg-JunkFile $zip
+          $dlOk = Invoke-CurlDownload -Url $asset.url -Out $zip -TimeoutSec 120 -Follow
+          if ($dlOk -and (Test-Path $zip) -and (Get-Item $zip).Length -gt 1000) {
+            $ext=Join-Path $script:TMP_ROOT "dshu-$name-ext-$(Get-Random)"; Reg-JunkDir $ext
             New-Item -ItemType Directory -Force -Path $ext|Out-Null
             Expand-Archive -LiteralPath $zip -DestinationPath $ext -Force
             $root=Find-ContentRoot $ext
@@ -592,7 +684,14 @@ function Check-Skills {
     $sub = if ($src.PSObject.Properties['subtree']) { [string]$src.subtree } else { $null }
     Add-Row 'skill' $name $local $latest $st "commit $sub"
     if ($st -eq 'outdated' -and -not $Check -and -not $DryRun) {
-      if ($src.auto -and -not $sub) { Add-Row 'skill' "$name verify" '-' '-' 'skipped' "auto-detected $repo; add subtree to skill-sources.json"; continue }
+      if ($src.auto -and -not $sub) {
+        # auto-detected upstream: probe common layouts inside the repo, fall back to manual
+        $stageProbe = Join-Path $script:TMP_ROOT "dshu-probe-$name-$(Get-Random)"; Reg-JunkDir $stageProbe
+        $probeSub = $null
+        if (Git-CloneWithToken -Repo $repo -Stage $stageProbe) { $probeSub = Resolve-SkillSubtree -Stage $stageProbe -Name $name }
+        if ($null -eq $probeSub) { Add-Row 'skill' "$name verify" '-' '-' 'manual' "auto-detected $repo; add subtree to skill-sources.json"; continue }
+        $sub = $probeSub
+      }
       $r=Update-SubtreeSkill -Dir $d.FullName -Name $name -Repo $repo -Subtree $sub -Keep $keep
       if ($r.ok) {
         $inst=Join-Path $d.FullName 'DSH-INSTALL.md'
@@ -632,7 +731,7 @@ if ($Check) {
   }
 }
 if ($bad.Count -gt 0) {
-  Clear-RunJunk
+  Clear-RunJunk   # keep registered backups on failure (temp/junk only)
   [Console]::Error.WriteLine("Failures: $($bad.Count)")
   $bad | ForEach-Object { [Console]::Error.WriteLine("  ! [$($_.Group)] $($_.Item): $($_.Status) $($_.Note)") }
   exit 1

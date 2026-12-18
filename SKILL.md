@@ -7,19 +7,19 @@ description: One-command updater for DSH plugins/marketplace, MCP/CLI tools and 
 
 A single PowerShell 7 script that brings every part of a DSH installation up to date:
 
-- **Plugins + marketplace** — reads the active profile's `package.json` dependencies, checks npm / GitHub releases, installs updates via pnpm.
+- **Plugins + marketplace** — reads the active profile's `package.json` (dependencies/optional/dev), checks npm / GitHub releases, installs via pnpm.
 - **MCP / CLI tools** — manifest-driven (`mcp-tools.json`); npm / config / binary strategies.
-- **Skills** — dynamically scans the skills directory, resolves each skill's upstream from `skill-sources.json` or the skill's own metadata, and applies the right strategy (npm / GitHub release / GitHub subtree / commit / skip).
+- **Skills** — dynamically scans the skills directory, resolves each skill's upstream from `skill-sources.json` or the skill's own metadata, and applies the right strategy (npm / GitHub release / GitHub subtree / commit / skip). Non-standard layouts need a `subtree` hint in `skill-sources.json`.
 - **Verify** — re-reads installed version/commit after every update; never claims success unless re-read matches.
 
-Designed for **Windows + macOS + Linux**. No OS-specific path is hardcoded in the script; everything is auto-detected or supplied via `config.json` with `${DSH_HOME}`, `${HOME}` placeholders.
+Runs on **Windows / macOS / Linux** with PowerShell 7. No Windows-only commands. No DSH restart.
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `scripts/dsh-all-update.ps1` | The updater (PowerShell 7) |
-| `scripts/config.example.json` | Copy to `config.json` for machine-specific paths / proxy / token |
+| `scripts/config.example.json` | Copy to `config.json` for machine-specific paths / proxy / token (gitignored) |
 | `scripts/skill-sources.json` | Skill upstream overrides (only needed for non-default strategies) |
 | `scripts/mcp-tools.json` | MCP/CLI tool manifest (empty by default; add the tools you installed) |
 
@@ -39,41 +39,42 @@ pwsh -NoProfile -File scripts/dsh-all-update.ps1
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Scope plugins
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Only ppt-master
 
-# Override paths on a Mac
+# Override paths on any OS
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -ProfileDir ~/.dsh/profiles/desktop -SkillsRoot ~/.dsh/skills
 
-# Keep backups/temp from this run (default: auto-cleaned after verification)
+# Keep backups/temp from this run (default: temp auto-cleaned; backups kept on failure)
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -KeepBackups
 ```
 
 ## Discovery model (the key design)
 
-1. **Plugins**: every dependency in the active profile's `package.json` is a plugin. npm version or GitHub tarball tag is queried automatically.
+1. **Plugins**: every dependency in the active profile's `package.json` (dependencies + optionalDependencies + devDependencies) is a candidate. Local `file:`/`link:`/`workspace:`/alias specs are skipped as custom. npm version or GitHub tarball tag is queried automatically.
 2. **Skills**: every directory in the skills root is scanned. For each:
    - `skill-sources.json` entry → use its exact strategy;
-   - otherwise, auto-detect a GitHub repo from `DSH-INSTALL.md`, `INSTALL-DSH.md`, or `SKILL.md` frontmatter (`source:`/`repo:`/`repository:`/`upstream:`);
+   - otherwise, auto-detect a GitHub repo from `DSH-INSTALL.md`, `INSTALL-DSH.md`, or `SKILL.md` frontmatter (`source:`/`repo:`/`repository:`/`upstream:`/`commit:`);
+   - auto-detected repos probe common subtrees (`skills/<name>`, `.claude/skills/<name>`) after clone; if none matches, the item is reported as `manual` — add a `subtree` entry to `skill-sources.json`.
    - no upstream metadata → skipped (built-in / local-only skill).
-   New skills with metadata are picked up without editing this repo.
-3. **MCP/CLI tools**: driven by `mcp-tools.json` — intentionally empty by default so the updater works anywhere; add entries for the tools you actually installed.
+3. **MCP/CLI tools**: driven by `mcp-tools.json` — intentionally empty by default so the updater works anywhere; add entries for the tools you actually installed (`kind`: `npm` / `config` / `binary`). An empty manifest prints a clear hint at runtime.
 
 Strategies: `npm-skill`, `github-release`, `github-commit`, `github-subtree`, `skip` (localized/custom, never overwrite), `special` (self-managed).
 
 ## Hard rules
 
-- **Never restart DSH.** Binary/plugin updates only land on disk; restart is the user's call.
+- **Never restart DSH.** Updates only land on disk; restart is the user's decision.
 - **Verify before claiming success.** After update, re-read version/commit; mismatch → `failed`.
-- **Auto-cleanup.** Backups/temp from the current run are deleted after successful verification; `-KeepBackups` keeps them. Failed runs keep previous backups for diagnosis.
-- **Token safety.** GitHub token is read from `$env:GH_TOKEN` or `githubTokenFile` (default `~/.dsh/secrets/github.token`); never printed or written into repo/config.
-- **Proxy-aware.** Uses `HTTPS_PROXY`/`HTTP_PROXY` (default `http://127.0.0.1:7897`, configurable). `-NoProxy` disables. On macOS CI/local without Clash, set `noProxy: true` in `config.json`.
-- **Cross-platform paths.** Script and manifests accept `${DSH_HOME}`, `${HOME}`, `${USERPROFILE}`, `${LOCALAPPDATA}`, `${PROGRAMFILES}` placeholders.
+- **Cleanup.** Temp files from the current run are auto-deleted after verification; `-KeepBackups` keeps them. Skill backups are kept on failure and cleaned only on success. Failed runs never lose this run's backup.
+- **Token safety.** GitHub token is read from `$env:GH_TOKEN` or `githubTokenFile` (default `~/.dsh/secrets/github.token`); never printed, never embedded into clone URLs (uses git extraheader).
+- **Proxy-aware.** Only sets `HTTPS_PROXY`/`HTTP_PROXY` when you explicitly configure `proxy`, or preserves your system env; `-NoProxy` clears them. Default: no proxy is set.
+- **Cross-platform paths.** Script and manifests accept `${DSH_HOME}`, `${HOME}`, `${USERPROFILE}`, `${LOCALAPPDATA}`, `${PROGRAMFILES}` placeholders. `dshExe` is only a real DSH/Electron executable for RunAsNode; a pnpm shim is never treated as Electron.
 
 ## Install on a new machine (e.g. Mac)
 
-1. Clone this repo anywhere.
-2. Copy `scripts/config.example.json` → `scripts/config.json`; set `githubTokenFile` to your token path and `profileDir` / `skillsRoot` if DSH home differs.
-3. Add your MCP/CLI tools to `scripts/mcp-tools.json` (optional).
-4. Run `pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Check`; fix any `query-failed` paths.
-5. Optionally install as a DSH skill: symlink/copy this folder into `~/.dsh/skills/dsh-all-update`.
+1. Install PowerShell 7, git, node/npm, pnpm (`brew install --cask powershell && brew install git node && corepack enable`).
+2. Clone this repo.
+3. `cp scripts/config.example.json scripts/config.json`; set `githubTokenFile` to your token path and `profileDir` / `skillsRoot` if DSH home differs (default `~/.dsh`).
+4. Optionally `mkdir -p ~/.dsh/secrets && printf '%s' 'TOKEN' > ~/.dsh/secrets/github.token && chmod 600 ~/.dsh/secrets/github.token`.
+5. Run `pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Check`; fix any `query-failed` paths.
+6. Optionally install as a DSH skill: symlink/copy this folder into `~/.dsh/skills/dsh-all-update`.
 
 ## Exit codes
 

@@ -1,56 +1,82 @@
 # DSH Universal Updater
 
-One-command updater for DeepSeek Harness (DSH): plugins + marketplace, MCP/CLI tools, and installed skills. Windows / macOS / Linux.
+One-command updater for DeepSeek Harness (DSH): plugins + marketplace, MCP/CLI tools, and installed skills. Works on **Windows, macOS and Linux** (PowerShell 7).
 
-> 中文说明见 [SKILL.md](SKILL.md).
+> 中文说明与发现模型见 [SKILL.md](SKILL.md).
 
-## Why this repo
+## Prerequisites (do this once on a new machine)
 
-Your DSH skill updater had four problems that this rewrite fixes:
+You need **PowerShell 7+**, `git`, `node`/`npm` and `pnpm`. The script detects their paths automatically, but they must be installed.
 
-| Problem | Fix |
-|---|---|
-| Hardcoded Windows paths (`C:\Users\XYF\...`, `D:\...`) | OS auto-detection + `${VAR}` placeholders + `config.json` |
-| Skill list hardcoded | Dynamic scan of the skills root + upstream auto-detection |
-| MCP tool list hardcoded | `mcp-tools.json` manifest (empty by default, portable) |
-| Backups/temp pile up | This run's junk registered and auto-cleaned after verification (`-KeepBackups` to keep) |
+macOS (Homebrew):
+```bash
+brew install --cask powershell
+brew install git node
+corepack enable                         # provides pnpm
+
+pwsh --version && git --version && node --version && npm --version && pnpm --version
+```
+
+Windows: install PowerShell 7 and Node.js, then `corepack enable` (or `npm i -g pnpm`).
+
+Optional — GitHub token, only needed for private repos / higher rate limits (public queries work without it):
+```bash
+mkdir -p ~/.dsh/secrets
+printf '%s' 'YOUR_GITHUB_TOKEN' > ~/.dsh/secrets/github.token
+chmod 600 ~/.dsh/secrets/github.token     # macOS/Linux
+# or: export GH_TOKEN=YOUR_GITHUB_TOKEN
+```
 
 ## Quick start
 
 ```bash
-# 1. clone on any machine
 git clone https://github.com/IvanXxxxyyuffff/dsh-all-update.git
 cd dsh-all-update
 
-# 2. (optional) machine-specific config
+# Optional machine-specific config (token path, proxy, custom tool paths)
 cp scripts/config.example.json scripts/config.json
-#   edit: githubTokenFile, proxy/noProxy, profileDir, skillsRoot if needed
+#   config.json is gitignored — safe to hold local paths. It contains no token itself.
 
-# 3. health check
+# 1) health check (read-only; exit 2 if anything is outdated)
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Check
 
-# 4. full update + verify
+# 2) query only, no writes
+pwsh -NoProfile -File scripts/dsh-all-update.ps1 -DryRun
+
+# 3) full update + re-read verification (never restarts DSH)
 pwsh -NoProfile -File scripts/dsh-all-update.ps1
+```
+
+The script never restarts DSH. After binary/plugin/skill changes, restart DSH yourself whenever convenient.
+
+## Useful flags
+
+```powershell
+pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Scope plugins      # only plugins
+pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Only ppt-master    # one item
+pwsh -NoProfile -File scripts/dsh-all-update.ps1 -NoProxy            # ignore proxy env
+pwsh -NoProfile -File scripts/dsh-all-update.ps1 -KeepBackups        # keep temp/backups
+pwsh -NoProfile -File scripts/dsh-all-update.ps1 -ProfileDir ~/.dsh/profiles/desktop -SkillsRoot ~/.dsh/skills
 ```
 
 ## Layout
 
 ```
-SKILL.md                      Skill instructions + full usage (中文/EN mixed)
+SKILL.md                      Full usage + discovery model + hard rules
 scripts/
   dsh-all-update.ps1          The updater (PowerShell 7)
   config.example.json         Copy to config.json for machine overrides
   skill-sources.json          Skill upstream overrides (only special strategies)
-  mcp-tools.json              MCP/CLI tool manifest (empty by default)
+  mcp-tools.json              MCP/CLI tool manifest (empty by default; add your tools)
 ```
 
 ## Design notes
 
-- **Generic discovery**: plugins come from `package.json`; skills from directory scan + metadata; tools from manifest. New items are picked up automatically.
-- **Cross-platform**: `pwsh` 7 on Windows/macOS/Linux; no `C:\`/`D:\` literals. Token, proxy, pnpm, Node are all configurable.
-- **Safe by default**: verify after update; auto-cleanup; never restarts DSH; token never printed or stored in repo.
-- **Plugin/marketplace/feature updates**: the script updates installed plugin versions to latest npm/GitHub release and verifies the package.json spec changed; it does not modify DSH core internals.
+- **Generic discovery**: plugins come from the profile's `package.json` (dependencies + optional + dev); skills from a directory scan + upstream metadata auto-detection; tools from `mcp-tools.json`. New items are discovered without editing the script. Non-standard skill layouts may need a `subtree` entry in `skill-sources.json`.
+- **Cross-platform**: OS is auto-detected; no Windows-only commands. `curl`/`curl.exe`, temp dir, proxy and tool paths are resolved per OS. Paths accept `${DSH_HOME}`, `${HOME}`, `${USERPROFILE}`, etc.
+- **Safe by default**: re-read verification after every update; failures keep this run's backups; token never printed or embedded in URLs; `config.json` is gitignored; no proxy is set unless you configure one.
+- **Clean**: this run's temp files are auto-removed after success; `-KeepBackups` keeps them.
 
 ## Exit codes
 
-`0` current/success · `1` failure · `2` `-Check` found outdated.
+`0` current/success · `1` failure · `2` `-Check` found outdated items.
