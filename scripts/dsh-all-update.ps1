@@ -199,6 +199,7 @@ if ($NoProxy -or (Get-ConfigBool 'noProxy' $false)) {
 $script:RESULTS = New-Object System.Collections.Generic.List[object]
 $script:JUNK_DIRS = New-Object System.Collections.Generic.List[string]
 $script:JUNK_FILES = New-Object System.Collections.Generic.List[string]
+$script:BACKUP_DIRS = New-Object System.Collections.Generic.List[string]
 
 function Reg-JunkDir  { param([string]$Path) if ($Path -and -not $script:JUNK_DIRS.Contains($Path))  { $script:JUNK_DIRS.Add($Path) } }
 function Reg-JunkFile { param([string]$Path) if ($Path -and -not $script:JUNK_FILES.Contains($Path)) { $script:JUNK_FILES.Add($Path) } }
