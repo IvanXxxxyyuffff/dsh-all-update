@@ -8,7 +8,7 @@ description: One-command updater for DSH plugins/marketplace, MCP/CLI tools and 
 A PowerShell 7 script plus a macOS/Linux bash port that bring every part of a DSH installation up to date:
 
 - **Plugins + marketplace** — reads the active profile's `package.json` (dependencies/optional/dev), checks npm / GitHub releases, installs via pnpm.
-- **MCP / CLI tools** — manifest-driven (`mcp-tools.json`); npm / config / binary strategies.
+- **MCP / CLI tools** — manifest-driven (`mcp-tools.json`, empty in the repo); copy an example to gitignored `mcp-tools.local.json` for your machine, or pass `-ToolsFile` / `--tools-file`. npm / config / binary strategies.
 - **Skills** — dynamically scans the skills directory, resolves each skill's upstream from `skill-sources.json` or the skill's own metadata, and applies the right strategy (npm / GitHub release / GitHub subtree / commit / skip). Non-standard layouts need a `subtree` hint in `skill-sources.json`.
 - **Verify** — re-reads installed version/commit after every update; never claims success unless re-read matches.
 
@@ -23,7 +23,10 @@ Runs on **Windows / macOS / Linux** (PowerShell 7) and **macOS / Linux** (bash p
 | `scripts/dsh-discover.mjs` | Discovery helper: skill upstreams, new skills, new plugins |
 | `scripts/config.example.json` | Copy to `config.json` for machine-specific paths / proxy / token (gitignored) |
 | `scripts/skill-sources.json` | Skill upstream overrides (only needed for non-default strategies) |
-| `scripts/mcp-tools.json` | MCP/CLI tool manifest (this checkout tracks `moli` binary + `rea-agents` npm; edit per machine) |
+| `scripts/mcp-tools.json` | Empty tracked manifest (safe on any machine); resolver: `-ToolsFile` > `mcp-tools.local.json` > this file |
+| `scripts/mcp-tools.example.windows.json` | Windows example (moli binary + agent-desktop/rea-agents/modern-web-guidance npm) |
+| `scripts/mcp-tools.example.mac.json` | macOS example (moli binary + rea-agents npm) |
+| `scripts/mcp-tools.local.json` | Machine-local manifest (gitignored); copy an example and edit paths |
 | `scripts/dsh-compatibility-doctor.ps1` | Diagnose/repair/verify DSH plugin compatibility red tags (installed-manifest gate + discovery cache) |
 | `scripts/dsh-compatibility-doctor.README.md` | Red-tag data sources and doctor usage |
 
@@ -46,6 +49,9 @@ pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Only ppt-master
 # Override paths on any OS
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -ProfileDir ~/.dsh/profiles/desktop -SkillsRoot ~/.dsh/skills
 
+# Use a custom MCP/CLI tool manifest (otherwise mcp-tools.local.json is auto-detected)
+pwsh -NoProfile -File scripts/dsh-all-update.ps1 -ToolsFile ./my-tools.json
+
 # Keep backups/temp from this run (default: temp auto-cleaned; backups kept on failure)
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -KeepBackups
 ```
@@ -59,6 +65,7 @@ macOS/Linux bash port (no PowerShell required):
 ./scripts/dsh-all-update.sh --scope plugins     # plugins | mcp | skill | all
 ./scripts/dsh-all-update.sh --only immaculate   # substring match
 ./scripts/dsh-all-update.sh --keep-backups
+./scripts/dsh-all-update.sh --tools-file ./my-tools.json
 ```
 
 Discovery (bash port on macOS/Linux; any OS can call the Node helper directly):
@@ -90,11 +97,11 @@ node scripts/dsh-discover.mjs --help
    - auto-detected repos probe common subtrees (`skills/<name>`, `.claude/skills/<name>`) after clone; if none matches, the item is reported as `manual` — add a `subtree` entry to `skill-sources.json`.
    - no upstream metadata → skipped (built-in / local-only skill).
 3. **Discovery helper (`dsh-discover.mjs`)**: `upstream` probes skills without a mapping via the skills.sh search API (exact name match), resolves the GitHub subtree and compares SKILL.md content (5-gram + line Jaccard) before reporting high/medium/name-only confidence; `--deep` adds GitHub code search, `--apply` only writes high-confidence mappings with a resolved subtree. `skills` lists new skills from skills.sh, and `plugins` lists uninstalled plugins from the public `dsh-plugin-catalog` index (24h cache, filtered against installed deps/repos).
-4. **MCP/CLI tools**: driven by `mcp-tools.json` (`kind`: `npm` / `config` / `binary`; this checkout tracks `moli` binary and `rea-agents` npm). Edit entries for your machine. An empty manifest prints a clear hint at runtime.
+4. **MCP/CLI tools**: driven by the tool manifest (`kind`: `npm` / `config` / `binary`). Resolution order: `-ToolsFile`/`--tools-file`, then gitignored `mcp-tools.local.json`, then the empty tracked `mcp-tools.json`. Copy `mcp-tools.example.windows.json` or `mcp-tools.example.mac.json` to `mcp-tools.local.json` and adjust paths. An empty manifest prints a clear hint at runtime.
 
 Strategies: `npm-skill`, `github-release`, `github-commit`, `github-subtree`, `skip` (localized/custom, never overwrite), `special` (self-managed).
 
-**Pinning a skill**: for `github-commit` / `github-subtree`, add a `pin` field (short or full commit SHA) to the source entry, e.g. `"pin":"326dadc"`. The updater uses the pinned commit as target without calling the remote for the latest HEAD and skips auto-chasing; an update (if local differs) checks out that exact commit. Remove `pin` to resume upstream tracking. `reverse-engineer-anything` is currently pinned to `326dadc`.
+**Pinning a skill**: for `github-commit` / `github-subtree`, add a `pin` field (short or full commit SHA) to the source entry, e.g. `"pin":"326dadc"`. The updater uses the pinned commit as target without calling the remote for the latest HEAD and skips auto-chasing; an update (if local differs) checks out that exact commit. It also reports when the upstream has moved past the pinned commit (informational, no auto-update). Remove `pin` to resume upstream tracking. `reverse-engineer-anything` is currently pinned to `326dadc`.
 
 ## Hard rules
 

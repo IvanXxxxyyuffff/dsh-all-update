@@ -46,12 +46,16 @@ while [ $# -gt 0 ]; do
     --profile-dir) shift; [ $# -gt 0 ] && PROFILE_DIR="$1" ;;
     --skills-root) shift; [ $# -gt 0 ] && SKILLS_ROOT="$1" ;;
     --config) shift; [ $# -gt 0 ] && CONFIG_FILE="$1" ;;
+    --tools-file) shift; [ $# -gt 0 ] && TOOLS_JSON="$1" ;;
   esac
   shift
 done
 
 # ---------- config ----------
 CONFIG_FILE="${CONFIG_FILE:-$HERE/config.json}"
+if [ ! -f "$TOOLS_JSON" ] && [ -f "$HERE/mcp-tools.local.json" ]; then
+  TOOLS_JSON="$HERE/mcp-tools.local.json"
+fi
 cfg() { # cfg key default
   local v=''
   if [ -f "$CONFIG_FILE" ]; then
@@ -462,10 +466,17 @@ check_skills() {
           else add_row skill "$name verify" - - failed "asset not found: $pattern"; fi
         fi ;;
       *) # github-commit / github-subtree
-        if [ -n "$pin" ]; then latest=$(printf '%s' "$pin" | cut -c1-7); else latest=$(gh_latest_commit "$repo"); fi
+        upstream_ahead=""
+        if [ -n "$pin" ]; then
+          latest=$(printf '%s' "$pin" | cut -c1-7)
+          up_head=$(gh_latest_commit "$repo")
+          if [ -n "$up_head" ] && [ "$up_head" != "$pin" ] && [ "${up_head:0:${#latest}}" != "$latest" ]; then
+            upstream_ahead=" upstream=${up_head:0:7}"
+          fi
+        else latest=$(gh_latest_commit "$repo"); fi
         if [ -z "$latest" ]; then st=query-failed; elif [ "$local" = "$latest" ]; then st=current; else st=outdated; fi
         sub=$(src_field "$name" subtree)
-        note="commit ${sub:-auto}"; [ -n "$pin" ] && note="$note (pinned)"
+        note="commit ${sub:-auto}"; [ -n "$pin" ] && note="$note (pinned${upstream_ahead})"
         add_row skill "$name" "${local:--}" "${latest:--}" "$st" "$note"
         if [ "$st" = outdated ] && [ $CHECK = 0 ] && [ $DRY = 0 ]; then
           if [ -f "$SOURCES_JSON" ] && [ "$(jq -r --arg n "$name" 'if (.entries[$n].auto // false) then 1 else 0 end' "$SOURCES_JSON")" = 1 ] && [ -z "$sub" ]; then

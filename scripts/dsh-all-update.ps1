@@ -138,7 +138,14 @@ if (-not $ProfileDir) { $ProfileDir = Get-ConfigVal 'profileDir' (Join-Path $scr
 if (-not $SkillsRoot) { $SkillsRoot = Get-ConfigVal 'skillsRoot' (Join-Path $script:DshHome 'skills') }
 
 $SOURCES_JSON = if ($SourcesFile) { $SourcesFile } else { Join-Path $PSScriptRoot 'skill-sources.json' }
-$TOOLS_JSON   = if ($ToolsFile) { $ToolsFile } else { Join-Path $PSScriptRoot 'mcp-tools.json' }
+$LOCAL_TOOLS  = Join-Path $PSScriptRoot 'mcp-tools.local.json'
+if ($ToolsFile) {
+  $TOOLS_JSON = $ToolsFile
+} elseif (Test-Path $LOCAL_TOOLS) {
+  $TOOLS_JSON = $LOCAL_TOOLS
+} else {
+  $TOOLS_JSON = Join-Path $PSScriptRoot 'mcp-tools.json'
+}
 $BACKUP_ROOT  = Get-ConfigVal 'backupRoot' (Join-Path $script:DshHome (Join-Path 'skills-manager' 'backups'))
 
 # pnpm.mjs: explicit config > env > per-OS install locations > PATH
@@ -148,6 +155,21 @@ if (-not $PNPM_MJS) {
   if ($IsWindowsOS) {
     if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA 'Programs/dsh/resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
     if ($env:ProgramFiles) { $candidates += (Join-Path $env:ProgramFiles 'DSH/resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
+    # DSH 0.3.x: derive the install root from the running Electron exe / DSH_INSTALL_DIR
+    if ($env:DSH_NODE_EXECUTABLE) {
+      $exeDir = Split-Path $env:DSH_NODE_EXECUTABLE -Parent
+      if ($exeDir) { $candidates += (Join-Path $exeDir 'resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
+    }
+    if ($env:DSH_INSTALL_DIR) {
+      $root = $env:DSH_INSTALL_DIR
+      for ($i = 0; $i -lt 6; $i++) {
+        $cand = Join-Path $root 'resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs'
+        if (Test-Path $cand) { $candidates += $cand; break }
+        $parent = Split-Path $root -Parent
+        if (-not $parent -or $parent -eq $root) { break }
+        $root = $parent
+      }
+    }
   } else {
     if ($env:DSH_HOME) { $candidates += (Join-Path $env:DSH_HOME 'resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
     if ($env:DSH_INSTALL_DIR) { $candidates += (Join-Path $env:DSH_INSTALL_DIR 'resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs') }
@@ -177,10 +199,13 @@ if (-not $NODE_BIN) {
 $NPM_CLI = Get-ConfigVal 'npmCli' ''
 if (-not $NPM_CLI) {
   try {
-    $cmd = Get-Command npm -ErrorAction SilentlyContinue
+    # Prefer a real executable over the PowerShell shim: node must never be handed npm.ps1.
+    $cmd = Get-Command npm -All -ErrorAction SilentlyContinue |
+      Sort-Object { if ($_.CommandType -eq 'Application' -and $_.Name -notmatch '\.ps1$') { 0 } elseif ($_.Name -match '\.cmd$') { 1 } else { 2 } } |
+      Select-Object -First 1
     if ($cmd) {
       $NPM_CLI = $cmd.Source
-      if ($IsWindowsOS -and $NPM_CLI -match 'npm\.cmd$') {
+      if ($IsWindowsOS -and $NPM_CLI -match '\.(cmd|ps1)$') {
         $candidate = Join-Path (Split-Path $NPM_CLI -Parent) 'node_modules/npm/bin/npm-cli.js'
         if (Test-Path $candidate) { $NPM_CLI = $candidate }
       }
@@ -364,7 +389,9 @@ function NpmInstallGlobal {
   }
   $cmd = Get-Command npm -ErrorAction SilentlyContinue
   if ($cmd) {
-    & npm install -g $spec $(if($Prefix){@('--prefix',$Prefix)}) --registry=$NPM_REGISTRY --no-audit --no-fund 2>&1 | ForEach-Object { Write-Host ("    "+$_) -ForegroundColor DarkGray }
+    $exe = if ($IsWindowsOS) { (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source } else { $cmd.Source }
+    if (-not $exe) { $exe = $cmd.Source }
+    & $exe install -g $spec $(if($Prefix){@('--prefix',$Prefix)}) --registry=$NPM_REGISTRY --no-audit --no-fund 2>&1 | ForEach-Object { Write-Host ("    "+$_) -ForegroundColor DarkGray }
     return ($LASTEXITCODE -eq 0)
   }
   Write-Host '  npm not found (PATH)' -ForegroundColor Red
@@ -686,10 +713,17 @@ function Check-Skills {
     }
 
     # github-commit / github-subtree
-    if ($pin) { $latest = $pin.Substring(0, [Math]::Min(7, $pin.Length)) } else { $latest = GhLatestCommit $repo }
+    $upstreamAhead = ''
+    if ($pin) {
+      $latest = $pin.Substring(0, [Math]::Min(7, $pin.Length))
+      $upHead = GhLatestCommit $repo
+      if ($upHead -and $upHead -ne $pin -and -not $upHead.StartsWith($latest)) {
+        $upstreamAhead = " upstream=$($upHead.Substring(0,[Math]::Min(7,$upHead.Length)))"
+      }
+    } else { $latest = GhLatestCommit $repo }
     $st = if (-not $latest) {'query-failed'} elseif ($local -eq $latest) {'current'} else {'outdated'}
     $sub = if ($src.PSObject.Properties['subtree']) { [string]$src.subtree } else { $null }
-    $pinNote = if ($pin) { ' (pinned)' } else { '' }
+    $pinNote = if ($pin) { " (pinned$upstreamAhead)" } else { '' }
     Add-Row 'skill' $name $local $latest $st "commit $sub$pinNote"
     if ($st -eq 'outdated' -and -not $Check -and -not $DryRun) {
       if ($pin) {

@@ -58,8 +58,8 @@ The script never restarts DSH. After binary/plugin/skill changes, restart DSH yo
 
 ## New capabilities
 
-- **Bash port** (`scripts/dsh-all-update.sh`, macOS/Linux): full plugins/MCP/skills support, `pin` (fixed commit) for skill sources, binary release-asset updates, and the `discover` subcommand. Mac manifest paths use `${HOME}` placeholders; edit `scripts/mcp-tools.json` for another machine.
-- **Skill pinning**: add `"pin": "<commit>"` to a `github-commit`/`github-subtree` entry. Checks stay local and updates checkout that exact commit; remove `pin` to resume upstream tracking. `reverse-engineer-anything` is pinned to `326dadc`.
+- **Bash port** (`scripts/dsh-all-update.sh`, macOS/Linux): full plugins/MCP/skills support, `pin` (fixed commit) for skill sources, binary release-asset updates, and the `discover` subcommand. Tool manifest is machine-local: copy `scripts/mcp-tools.example.windows.json` or `mcp-tools.example.mac.json` to gitignored `mcp-tools.local.json`.
+- **Skill pinning**: add `"pin": "<commit>"` to a `github-commit`/`github-subtree` entry. Checks stay local and updates checkout that exact commit; the updater also reports when upstream has moved past the pin (informational). Remove `pin` to resume upstream tracking. `reverse-engineer-anything` is pinned to `326dadc`.
 
 ## Discovery
 
@@ -85,6 +85,7 @@ pwsh -NoProfile -File scripts/dsh-all-update.ps1 -Only ppt-master    # one item
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -NoProxy            # ignore proxy env
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -KeepBackups        # keep temp/backups
 pwsh -NoProfile -File scripts/dsh-all-update.ps1 -ProfileDir ~/.dsh/profiles/desktop -SkillsRoot ~/.dsh/skills
+pwsh -NoProfile -File scripts/dsh-all-update.ps1 -ToolsFile ./my-tools.json
 ```
 
 ## Layout
@@ -97,14 +98,16 @@ scripts/
   dsh-discover.mjs            Discovery helper (Node 18+, any OS)
   config.example.json         Copy to config.json for machine overrides
   skill-sources.json          Skill upstream overrides (only special strategies)
-  mcp-tools.json              MCP/CLI tool manifest (this checkout has moli + rea-agents; edit per machine)
+  mcp-tools.json              Empty tracked manifest (safe on any machine)
+  mcp-tools.example.windows.json / .mac.json   Copy one to mcp-tools.local.json (gitignored)
+  mcp-tools.local.json        Machine-local tool manifest (gitignored)
 ```
 
 ## Design notes
 
 - **Generic discovery**: plugins come from the profile's `package.json` (dependencies + optional + dev); skills from a directory scan + upstream metadata auto-detection; tools from `mcp-tools.json`. New items are discovered without editing the script. Non-standard skill layouts may need a `subtree` entry in `skill-sources.json`.
 - **Pinned skills**: add `"pin":"<commit>"` to a `github-commit`/`github-subtree` source entry to freeze it at a specific commit. Checks compare the local revision to the pin without querying the remote; remove `pin` to resume auto-updates.
-- **MCP manifest**: `mcp-tools.json` entries can be `npm` (update via npm global prefix), `binary` (check version and update from a GitHub release asset; bash updater implemented), or `config` (check only).
+- **MCP manifest**: resolution order `-ToolsFile`/`--tools-file` → gitignored `mcp-tools.local.json` → empty tracked `mcp-tools.json`. Entries can be `npm` (update via npm global prefix), `binary` (check version and update from a GitHub release asset; bash updater implemented), or `config` (check only).
 - **Cross-platform**: OS is auto-detected; no Windows-only commands. `curl`/`curl.exe`, temp dir, proxy and tool paths are resolved per OS. Paths accept `${DSH_HOME}`, `${HOME}`, `${USERPROFILE}`, etc.
 - **Safe by default**: re-read verification after every update; failures keep this run's backups; token never printed or embedded in URLs; `config.json` is gitignored; no proxy is set unless you configure one.
 - **Compatibility doctor**: `scripts/dsh-compatibility-doctor.ps1` diagnoses/repairs the DSH plugin compatibility red tags that come from installed manifests and the 24h discovery cache. See `scripts/dsh-compatibility-doctor.README.md` for the data-source model before fixing any badge.

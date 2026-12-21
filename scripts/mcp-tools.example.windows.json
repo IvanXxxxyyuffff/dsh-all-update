@@ -1,0 +1,41 @@
+{
+  "_readme": [
+    "Example MCP/CLI tool manifest for Windows. Copy to mcp-tools.local.json beside this file and adjust paths/versions to your machine.",
+    "mcp-tools.local.json is gitignored. The tracked mcp-tools.json stays empty for cross-platform safety."
+  ],
+  "entries": [
+    {
+      "name": "moli",
+      "kind": "binary",
+      "local": "D:/moli/bin/moli.exe",
+      "repo": "lexmount/moli",
+      "asset": "moli-x86_64-pc-windows-msvc.zip",
+      "binname": "moli.exe",
+      "note": "Moli headless browser (Windows x64). Local binary prints 'moli 1.1.32'; version regex strips the tool name."
+    },
+    {
+      "name": "agent-desktop",
+      "kind": "npm",
+      "local": "D:/Tools/npm-global/node_modules/agent-desktop",
+      "pkg": "agent-desktop",
+      "prefix": "D:/Tools/npm-global",
+      "note": "agent-desktop MCP server (npm global under D:/Tools/npm-global)."
+    },
+    {
+      "name": "rea-agents",
+      "kind": "npm",
+      "local": "D:/Tools/npm-global/node_modules/rea-agents",
+      "pkg": "rea-agents",
+      "prefix": "D:/Tools/npm-global",
+      "note": "REA MCP server (morluto/rea); npm global package."
+    },
+    {
+      "name": "modern-web-guidance",
+      "kind": "npm",
+      "local": "D:/Tools/npm-global/node_modules/modern-web-guidance",
+      "pkg": "modern-web-guidance",
+      "prefix": "D:/Tools/npm-global",
+      "note": "modern-web-guidance CLI (npm global)."
+    }
+  ]
+}

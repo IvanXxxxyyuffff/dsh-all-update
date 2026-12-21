@@ -1,5 +1,7 @@
 scripts/config.json
 scripts/config.json.bak-*
+# machine-local MCP/CLI tool manifest (never commit personal paths)
+scripts/mcp-tools.local.json
 .env
 .env.*
 *.token

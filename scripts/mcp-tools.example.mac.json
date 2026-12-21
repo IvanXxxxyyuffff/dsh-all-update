@@ -1,0 +1,25 @@
+{
+  "_readme": [
+    "Example MCP/CLI tool manifest for macOS (from the Mac checkout). Copy to mcp-tools.local.json beside this file and adjust paths to your machine.",
+    "mcp-tools.local.json is gitignored. The tracked mcp-tools.json stays empty for cross-platform safety."
+  ],
+  "entries": [
+    {
+      "name": "moli",
+      "kind": "binary",
+      "local": "${HOME}/.local/bin/moli",
+      "repo": "lexmount/moli",
+      "asset": "moli-aarch64-apple-darwin.tar.gz",
+      "binname": "moli",
+      "note": "Moli headless browser behind the moli MCP gateway; macOS arm64 release asset (change asset on Intel)."
+    },
+    {
+      "name": "rea-agents",
+      "kind": "npm",
+      "local": "${HOME}/.local/lib/nodejs/node-v22.21.1-darwin-arm64/lib/node_modules/rea-agents",
+      "pkg": "rea-agents",
+      "prefix": "${HOME}/.local/lib/nodejs/node-v22.21.1-darwin-arm64",
+      "note": "REA MCP server (morluto/rea); npm global package under local Node 22 prefix."
+    }
+  ]
+}

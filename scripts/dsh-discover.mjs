@@ -14,9 +14,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+// Node 24+ proxy passthrough: built-in fetch (undici) only honors HTTPS_PROXY/
+// HTTP_PROXY when NODE_USE_ENV_PROXY=1. Re-exec once with that flag when a proxy
+// is configured; the marker prevents an infinite loop. Older Node: no-op — the
+// user can opt in manually with NODE_USE_ENV_PROXY=1 or node --use-env-proxy.
+if (!process.env.DSH_DISCOVER_PROXY_REEXEC &&
+    (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy)) {
+  const major = Number(process.versions.node.split('.')[0]);
+  if (major >= 24) {
+    const env = { ...process.env, NODE_USE_ENV_PROXY: '1', DSH_DISCOVER_PROXY_REEXEC: '1' };
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)],
+      { stdio: 'inherit', env });
+    process.exit(r.status == null ? 1 : r.status);
+  }
+}
+
 const UA = 'dsh-discover/1.0';
 const SKILLS_SH = 'https://skills.sh';
 const CATALOG_URL = 'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json';
