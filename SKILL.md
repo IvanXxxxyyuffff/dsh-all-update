@@ -107,6 +107,7 @@ Strategies: `npm-skill`, `github-release`, `github-commit`, `github-subtree`, `s
 
 - **Never restart DSH.** Updates only land on disk; restart is the user's decision.
 - **Verify before claiming success.** After update, re-read version/commit; mismatch → `failed`.
+- **Smoke-test every MCP after an update (mandatory).** Re-reading a version is not verification. After any update, actually call each MCP server once and confirm a normal response before reporting completion: `mcp__agent-desktop__desktop_version` (agent-desktop), a `firecrawl_search`/`firecrawl_credit_usage` (firecrawl), a `mcp__rea__rea_tools` (REA), and a `web_fetch`/Moli fetch (web provider). Report any endpoint that fails; do not claim all green until each has been exercised.
 - **Cleanup.** Temp files from the current run are auto-deleted after verification; `-KeepBackups` keeps them. Skill backups are kept on failure and cleaned only on success. Failed runs never lose this run's backup.
 - **Token safety.** GitHub token is read from `$env:GH_TOKEN` or `githubTokenFile` (default `~/.dsh/secrets/github.token`); never printed, never embedded into clone URLs (uses git extraheader).
 - **Proxy-aware.** Only sets `HTTPS_PROXY`/`HTTP_PROXY` when you explicitly configure `proxy`, or preserves your system env; `-NoProxy` clears them. Default: no proxy is set.

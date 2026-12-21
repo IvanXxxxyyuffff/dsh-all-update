@@ -112,6 +112,7 @@ scripts/
 - **Safe by default**: re-read verification after every update; failures keep this run's backups; token never printed or embedded in URLs; `config.json` is gitignored; no proxy is set unless you configure one.
 - **Compatibility doctor**: `scripts/dsh-compatibility-doctor.ps1` diagnoses/repairs the DSH plugin compatibility red tags that come from installed manifests and the 24h discovery cache. See `scripts/dsh-compatibility-doctor.README.md` for the data-source model before fixing any badge.
 - **Clean**: this run's temp files are auto-removed after success; `-KeepBackups` keeps them.
+- **MCP smoke test**: version re-read is not enough. After an update, actually call each MCP endpoint once (agent-desktop version / firecrawl search / REA tools / web fetch) and confirm a normal response before reporting success.
 
 ## Exit codes
 
